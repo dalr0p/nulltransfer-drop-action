@@ -1,0 +1,52 @@
+name: NullTransfer drop
+description: Seal build files in the runner and leave them as an expiring NullTransfer drop. Outputs the pickup link.
+author: NullTransfer
+branding:
+  icon: lock
+  color: yellow
+
+inputs:
+  path:
+    description: Files to send (space separated; shell globs work).
+    required: true
+  key:
+    description: Your NullTransfer key. Pass it from a secret, e.g. secrets.NULLTRANSFER_KEY.
+    required: true
+  burn:
+    description: How long the drop is kept, like 30m, 12h or 7d.
+    default: 7d
+  pickups:
+    description: How many times it can be picked up before it burns.
+    default: '1'
+  code:
+    description: Also require a 6-digit access code (output separately).
+    default: 'false'
+
+outputs:
+  link:
+    description: The pickup link. The key to open it is in the part after #, so treat it as a secret.
+    value: ${{ steps.drop.outputs.link }}
+  code:
+    description: The access code, when code is true.
+    value: ${{ steps.drop.outputs.code }}
+
+runs:
+  using: composite
+  steps:
+    - id: drop
+      shell: bash
+      env:
+        NULLTRANSFER_KEY: ${{ inputs.key }}
+      run: |
+        set -euo pipefail
+        curl -fsSL https://nulltransfer.com/cli.mjs -o "$RUNNER_TEMP/nulltransfer.mjs"
+        args=(send ${{ inputs.path }} --burn "${{ inputs.burn }}" --pickups "${{ inputs.pickups }}")
+        if [ "${{ inputs.code }}" = "true" ]; then args+=(--code); fi
+        out=$(node "$RUNNER_TEMP/nulltransfer.mjs" "${args[@]}")
+        link=$(echo "$out" | head -1)
+        code=$(echo "$out" | grep -oE 'access code: [0-9]{3} [0-9]{3}' | grep -oE '[0-9]{3} [0-9]{3}' | tr -d ' ' || true)
+        echo "::add-mask::$link"
+        [ -n "$code" ] && echo "::add-mask::$code"
+        echo "link=$link" >> "$GITHUB_OUTPUT"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        echo "Left a sealed drop. It burns after ${{ inputs.burn }} or ${{ inputs.pickups }} pickup(s)." >> "$GITHUB_STEP_SUMMARY"
